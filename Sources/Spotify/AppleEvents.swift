@@ -38,14 +38,14 @@ final class AppleEvents {
         return true
     }
 
-    func get(_ specifiers: [NSAppleEventDescriptor], optionalFrom: Int? = nil,
+    func get(_ specifiers: [NSAppleEventDescriptor?], optionalFrom: Int? = nil,
              completion: @escaping ([String]?) -> Void) {
         let optionalFrom = optionalFrom ?? specifiers.count
         queue.async { [self] in
             let values: [String]? = autoreleasepool {
                 var values: [String] = []
                 for (i, spec) in specifiers.enumerated() {
-                    guard let reply = try? send("core", "getd", object: spec) else {
+                    guard let spec, let reply = try? send("core", "getd", object: spec) else {
                         if i >= optionalFrom { values.append(""); continue }
                         return nil
                     }
@@ -63,7 +63,8 @@ final class AppleEvents {
         }
     }
 
-    func set(_ specifier: NSAppleEventDescriptor, to value: NSAppleEventDescriptor) {
+    func set(_ specifier: NSAppleEventDescriptor?, to value: NSAppleEventDescriptor) {
+        guard let specifier else { return }
         pendingLock.lock()
         defer { pendingLock.unlock() }
         guard pendingCommands < 1 else { return }
@@ -76,10 +77,12 @@ final class AppleEvents {
         }
     }
 
-    func assign(_ specifier: NSAppleEventDescriptor, to value: NSAppleEventDescriptor,
+    func assign(_ specifier: NSAppleEventDescriptor?, to value: NSAppleEventDescriptor,
                 completion: @escaping () -> Void) {
         queue.async { [self] in
-            autoreleasepool { _ = try? send("core", "setd", object: specifier, data: value) }
+            if let specifier {
+                autoreleasepool { _ = try? send("core", "setd", object: specifier, data: value) }
+            }
             DispatchQueue.main.async(execute: completion)
         }
     }
@@ -108,8 +111,13 @@ final class AppleEvents {
         }
     }
 
-    static func property(_ code: StaticString, of container: NSAppleEventDescriptor = .null()) -> NSAppleEventDescriptor {
-        let spec = NSAppleEventDescriptor.record().coerce(toDescriptorType: fourCC("obj "))!
+    /// Nil when macOS refuses to build the specifier; commands that need it are dropped.
+    static func property(_ code: StaticString, of container: NSAppleEventDescriptor? = .null()) -> NSAppleEventDescriptor? {
+        guard let container else { return nil }
+        guard let spec = NSAppleEventDescriptor.record().coerce(toDescriptorType: fourCC("obj ")) else {
+            NSLog("LightNotch: could not build the Apple event for Spotify property '\(code)'.")
+            return nil
+        }
         spec.setDescriptor(NSAppleEventDescriptor(typeCode: fourCC("prop")), forKeyword: fourCC("want"))
         spec.setDescriptor(NSAppleEventDescriptor(enumCode: fourCC("prop")), forKeyword: fourCC("form"))
         spec.setDescriptor(NSAppleEventDescriptor(typeCode: fourCC(code)), forKeyword: fourCC("seld"))
