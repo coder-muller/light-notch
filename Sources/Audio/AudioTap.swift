@@ -52,7 +52,8 @@ final class AudioTap {
         guard AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &aggregateID) == noErr else { return fail() }
 
         guard let format = Self.tapFormat(tapID), format.mSampleRate > 0 else { return fail() }
-        let analyzer = Analyzer(sampleRate: Float(format.mSampleRate))
+        // Without it the tap reports a failed start, and the equalizer falls back to its animation.
+        guard let analyzer = Analyzer(sampleRate: Float(format.mSampleRate)) else { return fail() }
         queue.sync { self.analyzer = analyzer }
 
         let status = AudioDeviceCreateIOProcIDWithBlock(&procID, aggregateID, queue) { _, input, _, _, _ in
@@ -142,8 +143,9 @@ private final class Analyzer {
     private var levels = [Float](repeating: 0, count: 4)
     private var silentFrames = 0
 
-    init(sampleRate: Float) {
-        fft = vDSP_create_fftsetup(Analyzer.log2n, FFTRadix(kFFTRadix2))!
+    init?(sampleRate: Float) {
+        guard let fft = vDSP_create_fftsetup(Analyzer.log2n, FFTRadix(kFFTRadix2)) else { return nil }
+        self.fft = fft
         hop = max(Analyzer.size / 2, Int(sampleRate / 30))
         vDSP_hann_window(&window, vDSP_Length(Analyzer.size), Int32(vDSP_HANN_NORM))
         let binWidth = sampleRate / Float(Analyzer.size)
